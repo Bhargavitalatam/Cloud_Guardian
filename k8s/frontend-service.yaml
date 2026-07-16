@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloudguardian-frontend
+  labels:
+    app: cloudguardian
+    component: frontend
+spec:
+  selector:
+    app: cloudguardian
+    component: frontend
+  ports:
+    - port: 80
+      targetPort: 80
+      protocol: TCP
+  type: LoadBalancer

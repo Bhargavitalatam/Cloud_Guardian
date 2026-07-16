@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudguardian-backend
+  labels:
+    app: cloudguardian
+    component: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cloudguardian
+      component: backend
+  template:
+    metadata:
+      labels:
+        app: cloudguardian
+        component: backend
+    spec:
+      containers:
+        - name: backend
+          image: cloudguardian-backend:latest
+          ports:
+            - containerPort: 8000
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          livenessProbe:
+            httpGet:
+              path: /api/status
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /api/status
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"

@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudguardian-frontend
+  labels:
+    app: cloudguardian
+    component: frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cloudguardian
+      component: frontend
+  template:
+    metadata:
+      labels:
+        app: cloudguardian
+        component: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: cloudguardian-frontend:latest
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "50m"
+            limits:
+              memory: "256Mi"
+              cpu: "200m"
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
