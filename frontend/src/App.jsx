@@ -11,7 +11,7 @@ import Header from './components/Header'
 
 function App() {
   const [activePage, setActivePage] = useState('dashboard')
-  const { events, cluster, connected, timelineSteps, timelineActive, completedTimelines } = useWebSocket()
+  const { events, cluster, connected, mode, timelineSteps, timelineActive, completedTimelines } = useWebSocket()
   const { execute, loading, operationRunning, markOperationDone } = useOperations()
 
   const renderPage = () => {
@@ -47,7 +47,7 @@ function App() {
     <div className="flex h-screen bg-sre-darker overflow-hidden">
       <Sidebar activePage={activePage} setActivePage={setActivePage} />
       <div className="flex-1 flex flex-col overflow-hidden">
-        <Header connected={connected} cluster={cluster} />
+        <Header connected={connected} cluster={cluster} mode={mode} />
         <main className="flex-1 overflow-auto p-4 md:p-6">
           {renderPage()}
         </main>

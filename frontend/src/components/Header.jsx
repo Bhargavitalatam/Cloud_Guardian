@@ -1,7 +1,7 @@
 import { Wifi, WifiOff, Clock, Server } from 'lucide-react'
 import { useState, useEffect } from 'react'
 
-export default function Header({ connected, cluster }) {
+export default function Header({ connected, cluster, mode }) {
   const [time, setTime] = useState(new Date())
 
   useEffect(() => {
@@ -15,13 +15,17 @@ export default function Header({ connected, cluster }) {
     ? 'text-sre-yellow'
     : 'text-sre-red'
 
+  const connectionLabel = connected
+    ? (mode === 'poll' ? 'LIVE (Polling)' : 'LIVE (WebSocket)')
+    : 'CONNECTING...'
+
   return (
     <header className="h-12 bg-sre-dark/80 backdrop-blur-sm border-b border-sre-border flex items-center justify-between px-4 md:px-6 shrink-0">
       <div className="flex items-center gap-4">
         <div className="flex items-center gap-2">
-          <div className={`w-2 h-2 rounded-full ${connected ? 'bg-sre-green animate-pulse' : 'bg-sre-red'}`} />
+          <div className={`w-2 h-2 rounded-full ${connected ? 'bg-sre-green animate-pulse' : 'bg-sre-yellow animate-pulse'}`} />
           <span className="text-xs font-medium text-slate-400 mono">
-            {connected ? 'LIVE' : 'DISCONNECTED'}
+            {connectionLabel}
           </span>
         </div>
         <div className="h-4 w-px bg-sre-border" />

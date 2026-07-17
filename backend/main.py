@@ -4,6 +4,7 @@ import os
 import random
 from datetime import datetime
 from typing import List, Dict
+from collections import deque
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -35,6 +36,8 @@ class ClusterState:
         self.alerts: List[Dict] = []
         self.active_connections: List[WebSocket] = []
         self.operation_in_progress = False
+        self.timeline_queue: deque = deque()
+        self.cluster_snapshot = {}
         self.service_statuses: Dict[str, str] = {
             "api-gateway": "healthy",
             "order-service": "healthy",
@@ -65,22 +68,25 @@ class ClusterState:
             self.events = self.events[:200]
         return event
 
+    def get_cluster(self):
+        return {
+            "status": self.cluster_health,
+            "pods_running": self.pods_running,
+            "pods_total": self.pods_total,
+            "cpu_usage": self.cpu_usage,
+            "memory_usage": self.memory_usage,
+            "disk_usage": self.disk_usage,
+            "network_status": self.network_status,
+            "deployment_status": self.deployment_status,
+            "auto_scaling_enabled": self.auto_scaling_enabled,
+            "health_score": self.health_score,
+            "failed_services": self.failed_services,
+            "services": self.service_statuses,
+        }
+
     def get_status(self):
         return {
-            "cluster": {
-                "status": self.cluster_health,
-                "pods_running": self.pods_running,
-                "pods_total": self.pods_total,
-                "cpu_usage": self.cpu_usage,
-                "memory_usage": self.memory_usage,
-                "disk_usage": self.disk_usage,
-                "network_status": self.network_status,
-                "deployment_status": self.deployment_status,
-                "auto_scaling_enabled": self.auto_scaling_enabled,
-                "health_score": self.health_score,
-                "failed_services": self.failed_services,
-                "services": self.service_statuses,
-            },
+            "cluster": self.get_cluster(),
             "events": self.events[:50],
             "incidents": self.incidents[:20],
             "deployments": self.deployments[:10],
@@ -129,6 +135,7 @@ async def emit_step(timeline_id: str, step_num: int, message: str, category: str
         "category": category,
         "detail": detail,
     }
+    state.timeline_queue.append({"type": "timeline_step", "data": step})
     await broadcast("timeline_step", step)
     state.add_event(category, message)
 
@@ -141,14 +148,16 @@ async def simulate_background_metrics():
             state.memory_usage = max(30, min(85, state.memory_usage + random.randint(-2, 2)))
             state.disk_usage = max(15, min(60, state.disk_usage + random.randint(-1, 1)))
             state.health_score = max(85, min(100, 100 - state.cpu_usage // 5 - state.memory_usage // 10))
-        await broadcast("metrics_update", {
+        state.cluster_snapshot = state.get_cluster()
+        state.timeline_queue.append({"type": "metrics_update", "data": {
             "cpu_usage": state.cpu_usage,
             "memory_usage": state.memory_usage,
             "disk_usage": state.disk_usage,
             "health_score": state.health_score,
             "pods_running": state.pods_running,
             "pods_total": state.pods_total,
-        })
+        }})
+        await broadcast("metrics_update", state.timeline_queue[-1]["data"])
 
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "dist")
@@ -202,10 +211,19 @@ async def get_operation_status():
     return {"in_progress": state.operation_in_progress}
 
 
+@app.get("/api/timeline")
+async def get_timeline_poll():
+    steps = []
+    while state.timeline_queue:
+        steps.append(state.timeline_queue.popleft())
+    return {"steps": steps, "cluster": state.get_cluster()}
+
+
 async def run_timeline(timeline_id: str, steps: list):
     for i, (message, category) in enumerate(steps):
         await emit_step(timeline_id, i + 1, message, category)
         await asyncio.sleep(1.2)
+    state.timeline_queue.append({"type": "timeline_complete", "data": {"timeline_id": timeline_id}})
     await broadcast("timeline_complete", {"timeline_id": timeline_id})
 
 
@@ -221,7 +239,8 @@ async def trigger_service_failure():
     state.cluster_health = "Degraded"
     state.health_score = max(40, state.health_score - 20)
 
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     steps = [
         (f"{failed} crashed unexpectedly", "incident"),
@@ -253,7 +272,8 @@ async def trigger_service_failure():
     ]
 
     await run_timeline(tid + "-final", final_steps)
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     incident = {
         "id": len(state.incidents) + 1,
@@ -290,7 +310,8 @@ async def trigger_high_cpu():
     state.health_score = max(25, 100 - state.cpu_usage)
     state.cluster_health = "Critical"
 
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     alert = {
         "id": len(state.alerts) + 1,
@@ -340,7 +361,8 @@ async def trigger_high_cpu():
     ]
 
     await run_timeline(tid + "-final", final_steps)
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     state.operation_in_progress = False
     return {"status": "success", "cpu_usage": state.cpu_usage}
@@ -357,7 +379,8 @@ async def trigger_high_traffic():
     state.health_score = max(25, 100 - state.cpu_usage // 2)
     state.cluster_health = "Degraded"
 
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     alert = {
         "id": len(state.alerts) + 1,
@@ -405,7 +428,8 @@ async def trigger_high_traffic():
     ]
 
     await run_timeline(tid + "-final", final_steps)
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     state.operation_in_progress = False
     return {"status": "success", "pods_added": new_pods}
@@ -430,10 +454,11 @@ async def deploy_new_version():
     }
     state.deployments.insert(0, deployment)
 
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     steps = [
-        (f"Developer pushed code to main branch", "deploy"),
+        ("Developer pushed code to main branch", "deploy"),
         ("GitHub Actions workflow triggered", "deploy"),
         ("GitHub Actions Started", "deploy"),
         ("Linting and code validation passed", "deploy"),
@@ -468,7 +493,8 @@ async def deploy_new_version():
 
     await run_timeline(tid + "-final", final_steps)
     deployment["status"] = "completed"
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     state.operation_in_progress = False
     return {"status": "success", "version": new_version}
@@ -482,7 +508,8 @@ async def rolling_update():
     tid = f"rolling-{random.randint(1000,9999)}"
     state.deployment_status = "Updating"
 
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     steps = [
         ("Rolling Update Initiated", "deploy"),
@@ -507,7 +534,8 @@ async def rolling_update():
     ]
 
     await run_timeline(tid + "-final", final_steps)
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     state.operation_in_progress = False
     return {"status": "success"}
@@ -527,7 +555,8 @@ async def restart_failed_service():
     for svc in failed:
         state.service_statuses[svc] = "restarting"
 
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     steps = [
         (f"Restarting {', '.join(failed)}", "recovery"),
@@ -555,7 +584,8 @@ async def restart_failed_service():
     ]
 
     await run_timeline(tid + "-final", final_steps)
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     state.operation_in_progress = False
     return {"status": "success"}
@@ -615,7 +645,8 @@ async def generate_incident():
     state.cluster_health = "Degraded"
     state.health_score = max(30, state.health_score - 25)
 
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     incident = {
         "id": len(state.incidents) + 1,
@@ -673,7 +704,8 @@ async def generate_incident():
     ]
 
     await run_timeline(tid + "-final", final_steps)
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     state.operation_in_progress = False
     return {"status": "success", "incident": incident}
@@ -714,7 +746,8 @@ async def trigger_auto_scaling():
     ]
 
     await run_timeline(tid + "-final", final_steps)
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     state.operation_in_progress = False
     return {"status": "success", "pods_added": new_pods}
@@ -775,7 +808,8 @@ async def generate_alert():
     await run_timeline(tid, steps)
 
     alert["status"] = "resolved"
-    await broadcast("cluster_update", state.get_status()["cluster"])
+    state.timeline_queue.append({"type": "cluster_update", "data": state.get_cluster()})
+    await broadcast("cluster_update", state.get_cluster())
 
     state.operation_in_progress = False
     return {"status": "success", "alert": alert}
