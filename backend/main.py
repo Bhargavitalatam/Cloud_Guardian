@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import random
 from datetime import datetime
 from typing import List, Dict
@@ -7,6 +8,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 
 def now():
@@ -148,8 +151,19 @@ async def simulate_background_metrics():
         })
 
 
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "dist")
+
+
+@app.get("/api")
+async def api_info():
+    return {"service": "CloudGuardian API", "version": "1.0.0", "status": "running"}
+
+
 @app.get("/")
 async def root():
+    index_path = os.path.join(STATIC_DIR, "index.html")
+    if os.path.exists(index_path):
+        return FileResponse(index_path)
     return {"service": "CloudGuardian API", "version": "1.0.0", "status": "running"}
 
 
@@ -810,3 +824,14 @@ async def websocket_endpoint(websocket: WebSocket):
     except Exception:
         if websocket in state.active_connections:
             state.active_connections.remove(websocket)
+
+
+if os.path.exists(STATIC_DIR):
+    app.mount("/assets", StaticFiles(directory=os.path.join(STATIC_DIR, "assets")), name="assets")
+
+    @app.get("/{full_path:path}")
+    async def serve_spa(full_path: str):
+        file_path = os.path.join(STATIC_DIR, full_path)
+        if os.path.isfile(file_path):
+            return FileResponse(file_path)
+        return FileResponse(os.path.join(STATIC_DIR, "index.html"))
